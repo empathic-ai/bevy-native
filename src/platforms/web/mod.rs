@@ -15,7 +15,7 @@ use bevy::ecs::event::{Event, EventWriter};
 
 use wasm_bindgen::{JsCast, prelude::*};
 
-use web_sys::{Document, Element, HtmlElement, HtmlIFrameElement, HtmlInputElement, Window};
+use web_sys::{Document, Element, HtmlElement, HtmlIFrameElement, HtmlInputElement, HtmlTextAreaElement, Window};
 
 use lazy_static::lazy_static;
 
@@ -403,7 +403,14 @@ pub fn base_change_detection(
             }
 
             if let Some(input_field) = input_field.as_ref() {
-                tag_name = "input".to_string();
+                if input_field.multiline {
+                    tag_name = "textarea".to_string();
+                    attribute_dictionary.insert("rows".to_string(), "4".to_string());
+                    style_dictionary.insert("resize".to_string(), "vertical".to_string());
+                    style_dictionary.insert("font-family".to_string(), "inherit".to_string());
+                } else {
+                    tag_name = "input".to_string();
+                }
                 style_dictionary.insert("background".to_string(), "none".to_string());
                 style_dictionary.insert(
                     "font-size".to_string(),
@@ -862,14 +869,11 @@ pub fn base_change_detection(
                 element.set_inner_html(&text_content);
             }
 
-            if let (Some(field), Ok(input)) = (
-                input_field.as_ref(),
-                element.clone().dyn_into::<HtmlInputElement>(),
-            ) {
-                input.set_read_only(field.read_only);
+            if let Some(field) = input_field.as_ref() {
+                set_field_read_only(&element, field.read_only);
                 // Preserve pending browser input until event_detection consumes it.
-                if element.get_attribute("was_input").is_none() && input.value() != field.text {
-                    input.set_value(&field.text);
+                if element.get_attribute("was_input").is_none() && field_value(&element).is_some_and(|value| value != field.text) {
+                    set_field_value(&element, &field.text);
                 }
             }
 
@@ -880,10 +884,12 @@ pub fn base_change_detection(
             // Add hook to button click event
             if input_field.is_some() {
                 let _input_field = input_field.unwrap();
+                // In a text area Enter starts a new line; it doesn't submit.
+                let multiline = _input_field.multiline;
 
                 let e = element.clone();
                 let f = Closure::wrap(Box::new(move |ev: web_sys::KeyboardEvent| {
-                    if ev.key() == "Enter" {
+                    if ev.key() == "Enter" && !multiline {
                         //console::info!("Enter key pressed!");
                         let _ = e.set_attribute("was_submitted", &true.to_string());
                     }
@@ -904,6 +910,22 @@ pub fn base_change_detection(
             }
         }
     }
+}
+
+/// The value of an `<input>` or `<textarea>`.
+fn field_value(element: &Element) -> Option<String> {
+    if let Some(input) = element.dyn_ref::<HtmlInputElement>() { return Some(input.value()); }
+    element.dyn_ref::<HtmlTextAreaElement>().map(HtmlTextAreaElement::value)
+}
+
+fn set_field_value(element: &Element, value: &str) {
+    if let Some(input) = element.dyn_ref::<HtmlInputElement>() { input.set_value(value); }
+    else if let Some(area) = element.dyn_ref::<HtmlTextAreaElement>() { area.set_value(value); }
+}
+
+fn set_field_read_only(element: &Element, read_only: bool) {
+    if let Some(input) = element.dyn_ref::<HtmlInputElement>() { input.set_read_only(read_only); }
+    else if let Some(area) = element.dyn_ref::<HtmlTextAreaElement>() { area.set_read_only(read_only); }
 }
 
 //pub fn get_page_origin() -> String {
@@ -1352,11 +1374,10 @@ pub fn event_detection(
                 if was_input.is_some() {
                     let _ = element.remove_attribute("was_input");
 
-                    let input_element: HtmlInputElement = element.clone().dyn_into().unwrap();
                     if !input_field.read_only {
-                        input_field.text = input_element.value();
+                        if let Some(value) = field_value(&element) { input_field.text = value; }
                     } else {
-                        input_element.set_value(&input_field.text);
+                        set_field_value(&element, &input_field.text);
                     }
                 }
 
