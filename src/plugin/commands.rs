@@ -8,7 +8,7 @@ use crate::RouteChange;
 #[derive(SystemParam)]
 pub struct NativeCommands<'w, 's> {
     commands: Commands<'w, 's>,
-    route_ev: EventWriter<'w, RouteChange>,
+    route_ev: MessageWriter<'w, RouteChange>,
 }
 
 impl NativeCommands<'_, '_> {}
@@ -27,7 +27,7 @@ impl<'w, 's> NativeCommandsExt for Commands<'w, 's> {
     }
 
     fn set_route(&mut self, route: String, params: HashMap<String, String>) {
-        self.send_event(RouteChange {
+        self.write_message(RouteChange {
             path: vec![route],
             params: params,
         });

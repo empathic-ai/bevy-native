@@ -12,14 +12,14 @@ bevy_ui = ["flux/bevy_ui", "bevy?/bevy_asset"]
 
 [dependencies]
 serde_json = "1.0"
-bevy = { git = "https://github.com/empathic-ai/bevy.git", branch = "reflect/serializable-dynamic-types", default-features = false, optional = true }
+bevy = { git = "https://github.com/empathic-ai/bevy.git", branch = "upgrade/0.20.1", default-features = false, optional = true }
 
 [target.'cfg(not(target_arch = "xtensa"))'.dependencies]
 url = "2.4.1"
-bevy-trait-query = { git = "https://github.com/Catchawink/bevy-trait-query.git", branch = "reflect/serializable-dynamic-types" }
-bevy_simple_subsecond_system = { git = "https://github.com/Catchawink/bevy_simple_subsecond_system.git", branch = "reflect/serializable-dynamic-types" }
+bevy-trait-query = { git = "https://github.com/Catchawink/bevy-trait-query.git", branch = "upgrade/bevy-0.20" }
+bevy_hotpatching_experiments = { git = "https://github.com/Catchawink/bevy_simple_subsecond_system.git", branch = "upgrade/bevy-0.20" }
 serde = { version = "1.0.149", features = ["derive"] }
-bevy = { git = "https://github.com/empathic-ai/bevy.git", branch = "reflect/serializable-dynamic-types", default-features = false }
+bevy = { git = "https://github.com/empathic-ai/bevy.git", branch = "upgrade/0.20.1", default-features = false }
 flux = { git = "https://github.com/empathic-ai/flux.git", features = ["bevy_std", "futures", "tokio"], default-features = false }
 common = { git = "https://github.com/empathic-ai/common.git" }
 lazy_static = "1.4.0"

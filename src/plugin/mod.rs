@@ -76,7 +76,7 @@ mod routing_tests {
     }
 }
 
-#[derive(Default, Event, Clone)]
+#[derive(Default, Event, Message, Clone)]
 pub struct RouteChange {
     pub path: Vec<String>,
     pub params: HashMap<String, String>,
@@ -134,7 +134,7 @@ pub fn process(world: &mut World) {
     let mut system_state: SystemState<(Query<(Entity, &mut Binding)>)> = SystemState::new(world);
 
     //let mut w_3 = w_3.lock().unwrap();
-    let (query) = system_state.get_mut(world);
+    let (query) = system_state.get_mut(world).expect("system parameters were not available");
 
     let mut source_component_ids:Vec<usize> = Vec::<usize>::new();
 

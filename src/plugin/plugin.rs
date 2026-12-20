@@ -1,7 +1,7 @@
 use crate::*;
 use bevy::{ecs::schedule::ScheduleConfigs, prelude::*};
 #[cfg(feature = "native_ui")]
-use bevy_simple_subsecond_system::SimpleSubsecondSystemSet;
+use bevy_hotpatching_experiments::SimpleSubsecondSystemSet;
 use flux::prelude::*;
 
 use serde::{Deserialize, Serialize};
@@ -27,17 +27,17 @@ impl Plugin for BevyNative {
             //.register_component_as::<dyn Bindable, SearchInput>()
             //.add_plugins((bevy::MinimalPlugins, bevy::hierarchy::HierarchyPlugin))
             //.insert_resource(client)
-            .add_event::<RouteChange>()
-            .add_event::<LogoutEvent>()
-            .add_event::<HostGameEvent>()
-            .add_event::<UpdateChatEvent>()
-            //.add_event::<CancelSubscriptionEvent>()
-            //.add_event::<aws_client::NetworkEvent>()
-            .add_event::<SignUpEvent>()
-            .add_event::<LogInEvent>()
-            .add_event::<ClickEvent>()
-            .add_event::<SubmitEvent>()
-            .add_event::<SnapScrollY>()
+            .add_message::<RouteChange>()
+            .add_message::<LogoutEvent>()
+            .add_message::<HostGameEvent>()
+            .add_message::<UpdateChatEvent>()
+            //.add_message::<CancelSubscriptionEvent>()
+            //.add_message::<aws_client::NetworkEvent>()
+            .add_message::<SignUpEvent>()
+            .add_message::<LogInEvent>()
+            .add_message::<ClickEvent>()
+            .add_message::<SubmitEvent>()
+            .add_message::<SnapScrollY>()
             .init_resource::<RouteState>()
             .configure_sets(
                 PreUpdate,
@@ -72,7 +72,7 @@ impl Plugin for BevyNative {
 }
 
 pub fn render_ui()
--> impl IntoScheduleConfigs<Box<dyn System<In = (), Out = Result<(), BevyError>>>, ()> {
+-> impl IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, ()> {
     (
         update_route,
         route_detection,

@@ -1,4 +1,4 @@
-use bevy::reflect::{DynamicList, DynamicStruct, List};
+use bevy::reflect::{list::DynamicList, structs::DynamicStruct, list::List};
 use flux::prelude::*;
 
 use std::collections::HashMap;
@@ -6,7 +6,7 @@ use std::collections::HashMap;
 //use bevy::hierarchy::HierarchyEvent;
 use bevy::prelude::*;
 
-use bevy::ecs::event::{Event, EventWriter};
+use bevy::ecs::{event::Event, message::MessageWriter};
 
 use common::prelude::*;
 use wasm_bindgen::{JsCast, prelude::*};
@@ -52,12 +52,7 @@ pub fn route_detection(
 
                 info!("Sending show view event for route: {:?}", route_state.path);
 
-                commands.trigger_targets(
-                    ShowView {
-                        params: route_state.params.clone(),
-                    },
-                    matched_entity,
-                );
+                commands.trigger(ShowView { entity: matched_entity, params: route_state.params.clone() });
             }
         }
     }
@@ -161,7 +156,7 @@ pub fn map_route() {
 pub fn update_route(
     mut commands: Commands,
     mut query: bevy::prelude::Query<(Entity, Ref<Router>, Ref<Children>)>,
-    mut evs: ResMut<Events<RouteChange>>,
+    mut evs: ResMut<Messages<RouteChange>>,
     mut route_state: ResMut<RouteState>,
     mut route_query: Query<
         (
@@ -209,7 +204,7 @@ pub fn update_route(
         }
     }
 
-    if let Ok((_, mut router, children)) = query.get_single_mut() {
+    if let Ok((_, mut router, children)) = query.single_mut() {
         if is_router_state_changed || router.is_added() || children.is_changed() {
             info!("Updating router to route: {:?}", route_state.to_string());
 
@@ -242,12 +237,7 @@ pub fn update_route(
 
                 // Apply child construction before the first route event.
                 commands.queue(mount_visible_views);
-                commands.trigger_targets(
-                    ShowView {
-                        params: route_state.params.clone(),
-                    },
-                    matched_entity,
-                );
+                commands.trigger(ShowView { entity: matched_entity, params: route_state.params.clone() });
                 //}
             }
         }

@@ -5,13 +5,14 @@ pub use routing::*;
 mod main_js;
 
 use flux::prelude::*;
+use flux::prelude::Button;
 
 //use std::collections::HashMap;
 
 //use bevy::hierarchy::HierarchyEvent;
 use bevy::prelude::*;
 
-use bevy::ecs::event::{Event, EventWriter};
+use bevy::ecs::{event::Event, message::MessageWriter};
 
 use wasm_bindgen::{JsCast, prelude::*};
 
@@ -358,7 +359,7 @@ pub fn base_change_detection(
                 if parent.is_some() {
                     let parent = parent.as_ref().unwrap();
 
-                    let parent_container = parent_container_query.get(parent.get());
+                    let parent_container = parent_container_query.get(parent.parent());
                     if parent_container.is_ok() {
                         let (_container, _vlist, _hlist) = parent_container.unwrap();
                         is_v_list = _vlist.is_some();
@@ -933,13 +934,13 @@ fn set_field_read_only(element: &Element, read_only: bool) {
 //}
 
 pub fn update_heirarchy(
-    //mut ev_hierarchy: EventReader<HierarchyEvent>,
-    trigger: Trigger<OnAdd, ChildOf>,
+    //mut ev_hierarchy: MessageReader<HierarchyEvent>,
+    trigger: On<Add<ChildOf>>,
     query: Query<(&ChildOf)>,
     parents_query: Query<(Entity, &Children), Changed<Children>>,
 ) {
-    let child = trigger.target();
-    let parent = query.get(trigger.target()).unwrap().parent();
+    let child = trigger.entity;
+    let parent = query.get(trigger.entity).unwrap().parent();
 
     let child_element = add_or_get_element(child, None);
 
@@ -1278,9 +1279,9 @@ pub fn on_show_detection(
 pub fn event_detection(
     //world: &mut World,
     mut commands: Commands,
-    mut ev_click: EventWriter<ClickEvent>,
-    mut ev_submit: EventWriter<SubmitEvent>,
-    mut ev_snap_scroll_y: EventReader<SnapScrollY>,
+    mut ev_click: MessageWriter<ClickEvent>,
+    mut ev_submit: MessageWriter<SubmitEvent>,
+    mut ev_snap_scroll_y: MessageReader<SnapScrollY>,
     mut query: Query<(
         Entity,
         &mut Control,
@@ -1388,7 +1389,7 @@ pub fn event_detection(
                     if input_field.read_only {
                         continue;
                     }
-                    ev_submit.send(SubmitEvent(entity));
+                    ev_submit.write(SubmitEvent(entity));
                     if let Some(on_submitted) = input_field.on_submitted.as_ref() {
                         commands.run_system(*on_submitted);
                     }
@@ -1403,7 +1404,7 @@ pub fn event_detection(
                     on_click.func.call(&mut commands, entity);
 
                     //.call(&mut commands);
-                    ev_click.send(ClickEvent(entity));
+                    ev_click.write(ClickEvent(entity));
                 }
             } else if let Some(button) = button.as_ref() {
                 let was_clicked = element.get_attribute("was_clicked");
@@ -1414,7 +1415,7 @@ pub fn event_detection(
                     if let Some(on_click) = button.on_click.as_ref() {
                         commands.run_system(*on_click);
                     }
-                    ev_click.send(ClickEvent(entity));
+                    ev_click.write(ClickEvent(entity));
                 }
             }
             /*
