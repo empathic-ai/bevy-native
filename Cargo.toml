@@ -5,7 +5,7 @@ edition = "2024"
 
 [features]
 default = ["native_ui", "bevy"]
-bevy = ["dep:bevy", "flux/bevy"]
+bevy = ["dep:bevy", "flux/bevy_base"]
 native_ui = ["bevy"]
 std = []
 bevy_ui = ["flux/bevy_ui", "bevy?/bevy_asset"]
