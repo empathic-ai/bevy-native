@@ -65,6 +65,8 @@ impl Plugin for BevyNative {
                     .after(process_reactive_maps)
                     .after(LazyViewSet),
             )
+            // After the base pass, which creates (or re-tags) the elements.
+            .add_systems(PostUpdate, apply_style_classes.after(remove_detection))
             .add_observer(update_heirarchy)
             //.add_systems(PostStartup, route_detection)
             .add_systems(Startup, setup);

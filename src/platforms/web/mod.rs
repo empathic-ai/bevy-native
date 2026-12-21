@@ -1224,6 +1224,22 @@ pub fn change_element_tag(entity: Entity, tag_name: &str) -> Result<Element, JsV
     Ok(new_element)
 }
 
+/// Mirror each `StyleClass` onto its element's `class` attribute. Elements
+/// are created a frame or more after their entity, so changed classes wait in
+/// `pending` until their element exists.
+pub fn apply_style_classes(changed: Query<Entity, Changed<StyleClass>>, classes: Query<&StyleClass>, mut pending: Local<Vec<Entity>>) {
+    pending.extend(changed.iter());
+    if pending.is_empty() { return; }
+    pending.sort();
+    pending.dedup();
+    pending.retain(|entity| {
+        let Ok(class) = classes.get(*entity) else { return false };
+        let Some(element) = get_element(*entity) else { return true };
+        if element.get_attribute("class").as_deref() != Some(class.names.as_str()) { let _ = element.set_attribute("class", &class.names); }
+        false
+    });
+}
+
 pub fn get_element(entity: Entity) -> Option<Element> {
     let id = entity.to_bits().to_string();
     get_element_from_str(id)
