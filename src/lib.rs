@@ -3,6 +3,11 @@
 
 mod layout;
 
+#[cfg(all(not(target_arch = "xtensa"), feature = "bevy"))]
+pub mod element;
+#[cfg(all(not(target_arch = "xtensa"), feature = "bevy"))]
+pub mod html;
+
 mod platforms;
 use std::collections::HashMap;
 
