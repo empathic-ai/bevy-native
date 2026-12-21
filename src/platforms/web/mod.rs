@@ -294,6 +294,7 @@ pub fn base_change_detection(
     )>,
     parent_container_query: Query<(&Container, Option<&VList>, Option<&HList>)>,
     cutout_overlay_query: Query<Entity, With<CutoutOverlay>>,
+    trusted_markup_query: Query<(), With<TrustedMarkup>>,
 ) {
     for (
         entity,
@@ -867,7 +868,13 @@ pub fn base_change_detection(
             insert_style(&element, style_dictionary);
 
             if BLabel.is_some() {
-                element.set_inner_html(&text_content);
+                // Labels show text from records and people: plain text unless the
+                // app marked this label's own markup as trusted.
+                if trusted_markup_query.contains(entity) {
+                    element.set_inner_html(&text_content);
+                } else {
+                    element.set_text_content(Some(&text_content));
+                }
             }
 
             if let Some(field) = input_field.as_ref() {
