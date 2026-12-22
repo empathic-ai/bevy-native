@@ -239,7 +239,7 @@ pub fn base_element(
                     "data:image/jpeg;base64,@Convert.ToBase64String(electedOfficial.Picture)"
                 );
             }
-            if let Some(tint) = image_rect.tint {
+            if let Some(tint) = image_rect.icon_tint() {
                 // A one-colour icon: the image is a mask filled with the tint.
                 // The -webkit- forms are for WebKitGTK (the Tauri Linux app).
                 style_dictionary.remove("filter");
