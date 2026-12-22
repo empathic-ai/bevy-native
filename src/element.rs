@@ -239,13 +239,30 @@ pub fn base_element(
                     "data:image/jpeg;base64,@Convert.ToBase64String(electedOfficial.Picture)"
                 );
             }
-            style_dictionary
-                .insert("background-image".to_string(), format!("url('{image}')"));
-            style_dictionary
-                .insert("background-repeat".to_string(), "no-repeat".to_string());
-            style_dictionary.insert("background-size".to_string(), "contain".to_string());
-            style_dictionary
-                .insert("background-position".to_string(), "center".to_string());
+            if let Some(tint) = image_rect.tint {
+                // A one-colour icon: the image is a mask filled with the tint.
+                // The -webkit- forms are for WebKitGTK (the Tauri Linux app).
+                style_dictionary.remove("filter");
+                let tint = tint.to_srgba();
+                style_dictionary.insert(
+                    "background-color".to_string(),
+                    format!("rgba({}, {}, {}, {})", (tint.red * 255.0).round(), (tint.green * 255.0).round(), (tint.blue * 255.0).round(), tint.alpha),
+                );
+                for prefix in ["", "-webkit-"] {
+                    style_dictionary.insert(format!("{prefix}mask-image"), format!("url('{image}')"));
+                    style_dictionary.insert(format!("{prefix}mask-repeat"), "no-repeat".to_string());
+                    style_dictionary.insert(format!("{prefix}mask-size"), "contain".to_string());
+                    style_dictionary.insert(format!("{prefix}mask-position"), "center".to_string());
+                }
+            } else {
+                style_dictionary
+                    .insert("background-image".to_string(), format!("url('{image}')"));
+                style_dictionary
+                    .insert("background-repeat".to_string(), "no-repeat".to_string());
+                style_dictionary.insert("background-size".to_string(), "contain".to_string());
+                style_dictionary
+                    .insert("background-position".to_string(), "center".to_string());
+            }
         }
         if let Some(aspect_ratio) = image_rect.aspect_ratio.as_ref() {
             style_dictionary.insert("min-width".to_string(), "100%".to_string());
