@@ -7,7 +7,7 @@ use flux::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{Element, Event, HtmlElement, KeyboardEvent, Node, PointerEvent};
+use web_sys::{Element, Event, HtmlElement, KeyboardEvent, Node, PointerEvent, js_sys};
 
 use super::get_element;
 use crate::reorder::{drop_index, moved, shift};
@@ -50,6 +50,31 @@ fn settle(drag: &Drag) {
     for item in &drag.items {
         for property in ["transform", "transition", "z-index", "position"] { let _ = item.style().remove_property(property); }
         let _ = item.remove_attribute(DRAGGING);
+    }
+}
+
+/// Milliseconds a dropped row takes to reach its place.
+const SETTLE_MS: f64 = 160.0;
+
+fn tops(items: &[HtmlElement]) -> Vec<f64> { items.iter().map(|item| item.get_bounding_client_rect().top()).collect() }
+
+/// Move each row from where it was seen (`before`) to where it is now, so a
+/// dropped row glides into place instead of jumping.
+fn glide(items: &[HtmlElement], before: &[f64]) {
+    let still = web_sys::window().and_then(|window| window.match_media("(prefers-reduced-motion: reduce)").ok().flatten()).is_some_and(|query| query.matches());
+    if still { return; }
+    for ((item, before), now) in items.iter().zip(before).zip(tops(items)) {
+        if (before - now).abs() < 1.0 { continue; }
+        let frame = |offset: f64| {
+            let frame = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(&frame, &"transform".into(), &format!("translateY({offset}px)").into());
+            frame
+        };
+        let options = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&options, &"duration".into(), &SETTLE_MS.into());
+        let _ = js_sys::Reflect::set(&options, &"easing".into(), &"ease-out".into());
+        let Some(animate) = js_sys::Reflect::get(item, &"animate".into()).ok().and_then(|animate| animate.dyn_into::<js_sys::Function>().ok()) else { return };
+        let _ = animate.call2(item, &js_sys::Array::of2(&frame(before - now), &frame(0.0)), &options);
     }
 }
 
@@ -106,14 +131,16 @@ fn attach(list: &Element, entity: Entity) {
     listen(list, "pointerup", move |event: PointerEvent| {
         if !state.borrow().as_ref().is_some_and(|drag| drag.pointer == event.pointer_id()) { return; }
         let Some(drag) = state.borrow_mut().take() else { return };
+        let seen = tops(&drag.items);
         settle(&drag);
         // The list may have been rebuilt under the pointer.
         if drag.moving && drag.to != drag.from && items(&element) == drag.items { move_row(&element, entity, &drag.items, drag.from, drag.to); }
+        glide(&drag.items, &seen);
     });
 
     listen(list, "pointercancel", move |event: PointerEvent| {
         if !drag.borrow().as_ref().is_some_and(|drag| drag.pointer == event.pointer_id()) { return; }
-        if let Some(drag) = drag.borrow_mut().take() { settle(&drag); }
+        if let Some(drag) = drag.borrow_mut().take() { let seen = tops(&drag.items); settle(&drag); glide(&drag.items, &seen); }
     });
 
     let element = list.clone();

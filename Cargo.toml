@@ -64,6 +64,7 @@ features = [
     "HtmlTextAreaElement",
     "KeyboardEvent",
     "PointerEvent",
+    "MediaQueryList",
     "HtmlCollection",
     "BinaryType",
     "Blob",
