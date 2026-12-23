@@ -1,3 +1,5 @@
+mod reorder;
+pub use reorder::*;
 mod routing;
 //use bevy::ecs::world::Command;
 pub use routing::*;
@@ -167,6 +169,7 @@ pub fn base_change_detection(
     parent_container_query: Query<(&Container, Option<&VList>, Option<&HList>)>,
     cutout_overlay_query: Query<Entity, With<CutoutOverlay>>,
     trusted_markup_query: Query<(), With<TrustedMarkup>>,
+    reorder_query: Query<(), Or<(With<ReorderItem>, With<ReorderHandle>)>>,
 ) {
     for (
         entity,
@@ -236,7 +239,11 @@ pub fn base_change_detection(
             );
             let text_content = spec.text.clone().unwrap_or_default();
             let attribute_dictionary = spec.attributes;
-            let style_dictionary = spec.style;
+            let mut style_dictionary = spec.style;
+            // Rows and handles take presses; other plain containers let them through.
+            if reorder_query.contains(entity) {
+                style_dictionary.insert("pointer-events".to_string(), "all".to_string());
+            }
             let tag_name = spec.tag;
 
             let element = add_or_get_element(entity, Some(tag_name));

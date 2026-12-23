@@ -2,6 +2,7 @@
 #![allow(unused)]
 
 mod layout;
+pub mod reorder;
 
 #[cfg(all(not(target_arch = "xtensa"), feature = "bevy"))]
 pub mod element;

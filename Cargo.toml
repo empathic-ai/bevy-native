@@ -63,6 +63,8 @@ features = [
     "HtmlInputElement",
     "HtmlTextAreaElement",
     "KeyboardEvent",
+    "PointerEvent",
+    "HtmlCollection",
     "BinaryType",
     "Blob",
     "BlobPropertyBag",
