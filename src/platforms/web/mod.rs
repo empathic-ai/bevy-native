@@ -634,6 +634,19 @@ pub fn apply_style_classes(changed: Query<Entity, Changed<StyleClass>>, classes:
     });
 }
 
+/// Put each `AltText` on its element: a button keeps its role, anything else
+/// is announced as a picture.
+pub fn apply_alt_text(changed: Query<Entity, Changed<AltText>>, texts: Query<&AltText>, mut pending: Local<Vec<Entity>>) {
+    pending.extend(changed.iter());
+    pending.retain(|entity| {
+        let Ok(text) = texts.get(*entity) else { return false };
+        let Some(element) = get_element(*entity) else { return true };
+        let _ = element.set_attribute("aria-label", &text.0);
+        if element.tag_name() != "BUTTON" { let _ = element.set_attribute("role", "img"); }
+        false
+    });
+}
+
 pub fn get_element(entity: Entity) -> Option<Element> {
     let id = entity.to_bits().to_string();
     get_element_from_str(id)

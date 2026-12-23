@@ -66,7 +66,7 @@ impl Plugin for BevyNative {
                     .after(LazyViewSet),
             )
             // After the base pass, which creates (or re-tags) the elements.
-            .add_systems(PostUpdate, (apply_style_classes, attach_reorder_lists).after(remove_detection))
+            .add_systems(PostUpdate, (apply_style_classes, apply_alt_text, attach_reorder_lists).after(remove_detection))
             // Before the app's Update systems, so they see the new order at once.
             .add_systems(PreUpdate, process_reorders)
             .add_observer(update_heirarchy)

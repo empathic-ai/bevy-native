@@ -110,6 +110,11 @@ pub fn set_route(mut path: &str) {
     //window. .pushState('page2', 'Title', '/page2.php');
 }
 
+/// Go to the previous page, as the browser's Back button does.
+pub fn go_back() {
+    if let Some(history) = web_sys::window().and_then(|window| window.history().ok()) { let _ = history.back(); }
+}
+
 pub fn update_native_route_history(mut path: &str) {
     use wasm_bindgen::JsValue;
 
