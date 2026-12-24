@@ -83,6 +83,9 @@ pub fn render_ui()
         mount_visible_views,
         on_show_detection,
         base_change_detection,
+        // With the elements, before anything is measured: styles that come
+        // later would fade in from the browser's own.
+        apply_style_classes,
         list_change_detection,
         //update_heirarchy,
 
@@ -92,6 +95,7 @@ pub fn render_ui()
         //on_show_detection,
         event_detection,
         base_change_detection,
+        apply_style_classes,
         list_change_detection,
         // TODO: Handle recursive updating better--currently just reruns basic updates afterwards
         // May modify width and heights of elements based on other elements updated

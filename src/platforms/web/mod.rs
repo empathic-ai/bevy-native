@@ -23,7 +23,8 @@ use web_sys::{Document, Element, HtmlElement, HtmlIFrameElement, HtmlInputElemen
 use lazy_static::lazy_static;
 
 use base64::{Engine as _, engine::general_purpose};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::Sender;
@@ -248,16 +249,28 @@ pub fn base_change_detection(
 
             let element = add_or_get_element(entity, Some(tag_name));
 
-            for (key, val) in attribute_dictionary {
-                element.set_attribute(&key, &val);
-            }
+            let is_trusted = trusted_markup_query.contains(entity);
+            let mut is_new_text = false;
+            ELEMENTS.with(|elements| {
+                let mut elements = elements.borrow_mut();
+                let Some(drawn) = elements.get_mut(&entity) else { return };
+                for (key, val) in attribute_dictionary {
+                    if drawn.attributes.get(&key) == Some(&val) { continue; }
+                    let _ = element.set_attribute(&key, &val);
+                    drawn.attributes.insert(key, val);
+                }
+                if BLabel.is_some() && drawn.text.as_ref().is_none_or(|(text, trusted)| *text != text_content || *trusted != is_trusted) {
+                    drawn.text = Some((text_content.clone(), is_trusted));
+                    is_new_text = true;
+                }
+            });
 
             insert_style(&element, style_dictionary);
 
-            if BLabel.is_some() {
+            if is_new_text {
                 // Labels show text from records and people: plain text unless the
                 // app marked this label's own markup as trusted.
-                if trusted_markup_query.contains(entity) {
+                if is_trusted {
                     element.set_inner_html(&text_content);
                 } else {
                     element.set_text_content(Some(&text_content));
@@ -276,32 +289,12 @@ pub fn base_change_detection(
             //input_element.set_value(&text_content);
             //}
 
-            // Add hook to button click event
+            // The same listener again is ignored by the browser.
             if input_field.is_some() {
-                let _input_field = input_field.unwrap();
-                // In a text area Enter starts a new line; it doesn't submit.
-                let multiline = _input_field.multiline;
-
-                let e = element.clone();
-                let f = Closure::wrap(Box::new(move |ev: web_sys::KeyboardEvent| {
-                    if ev.key() == "Enter" && !multiline {
-                        //console::info!("Enter key pressed!");
-                        let _ = e.set_attribute("was_submitted", &true.to_string());
-                    }
-                }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
-
-                let _ = element
-                    .add_event_listener_with_callback("keypress", f.as_ref().unchecked_ref());
-                f.forget();
-
-                let e = element.clone();
-                let f = Closure::wrap(Box::new(move |_ev: web_sys::Event| {
-                    let _ = e.set_attribute("was_input", &true.to_string());
-                }) as Box<dyn FnMut(web_sys::Event)>);
-
-                let _ =
-                    element.add_event_listener_with_callback("input", f.as_ref().unchecked_ref());
-                f.forget();
+                LISTENERS.with(|on| {
+                    let _ = element.add_event_listener_with_callback("keypress", on.key.as_ref().unchecked_ref());
+                    let _ = element.add_event_listener_with_callback("input", on.input.as_ref().unchecked_ref());
+                });
             }
         }
     }
@@ -417,35 +410,30 @@ pub fn get_node(entity: Entity) -> Option<web_sys::Node> {
     Some(element.unwrap().dyn_into::<web_sys::Node>().unwrap())
 }
 
-pub fn insert_style(element: &Element, mut target_style_dictionary: HashMap<String, String>) {
-    let source_style_dictionary = element.get_attribute("style");
-    if let Some(source_style_dictionary) = source_style_dictionary {
-        let key_value_pairs = source_style_dictionary.split("; ");
-        for key_value_pair in key_value_pairs {
-            if !key_value_pair.trim_start().trim_end().is_empty() {
-                let key_and_value: Vec<&str> = key_value_pair.split(':').collect();
-                if key_and_value.len() > 1 {
-                    let key = key_and_value[0].trim_start().trim_end();
-                    let value = key_and_value[1].trim_start().trim_end();
-
-                    if !target_style_dictionary.contains_key(key) {
-                        target_style_dictionary.insert(key.to_string(), value.to_string());
-                    }
-                } else {
-                    println!("WARNING. Invalid CSS style: {}", key_value_pair);
-                }
-            }
+/// Add to an element's inline style. Only what is new or different is written.
+pub fn insert_style(element: &Element, style: HashMap<String, String>) {
+    let Some(entity) = entity_of(element) else { return };
+    let changes: Vec<(String, String)> = ELEMENTS.with(|elements| {
+        let mut elements = elements.borrow_mut();
+        let Some(drawn) = elements.get_mut(&entity) else { return Vec::new() };
+        let is_new = drawn.style.is_empty();
+        let changed: Vec<String> = style.into_iter().filter_map(|(name, value)| (drawn.style.get(&name) != Some(&value)).then(|| { drawn.style.insert(name.clone(), value); name })).collect();
+        if changed.is_empty() { return Vec::new(); }
+        if is_new && !element.has_attribute("style") {
+            let _ = element.set_attribute("style", &drawn.style.iter().map(|(name, value)| format!("{name}: {value}; ")).collect::<String>());
+            return Vec::new();
         }
+        // Setting `background` also resets `background-size` and the like.
+        drawn.style.iter().filter(|(name, _)| changed.iter().any(|other| name.strip_prefix(other.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('-')))).map(|(name, value)| (name.clone(), value.clone())).collect()
+    });
+    let Some(element) = element.dyn_ref::<HtmlElement>() else { return };
+    for (name, value) in changes {
+        let (value, priority) = match value.trim_end_matches(';').split_once("!important") { Some((value, _)) => (value, "important"), None => (value.trim_end_matches(';'), "") };
+        let _ = element.style().set_property_with_priority(&name, value.trim(), priority);
     }
-
-    let mut styleString: String = "".to_string();
-    for (key, val) in target_style_dictionary {
-        let res = key.clone() + ": " + &val + "; ";
-        styleString += &res;
-    }
-
-    element.set_attribute("style", &styleString);
 }
+
+fn entity_of(element: &Element) -> Option<Entity> { element.get_attribute(BEVY_NATIVE_ID_ATTRIBUTE)?.parse().ok().and_then(Entity::try_from_bits) }
 
 pub fn create_element(tag_name: Option<String>) -> Element {
     let document = get_document();
@@ -506,68 +494,13 @@ fn create_element_with_callbacks(entity: Entity, tag_name: Option<String>) -> El
     let silk_id = entity.to_bits().to_string();
     let _ = element.set_attribute(BEVY_NATIVE_ID_ATTRIBUTE, &silk_id.clone());
 
-    let e = element.clone();
-    let f = Closure::wrap(Box::new(move |ev: js_sys::Array| {
-        let entry = web_sys::ResizeObserverEntry::from(ev.get(0));
-        let width = entry.content_rect().width();
-        let height = entry.content_rect().height();
-        //console::log!(width);
-        let _ = e.set_attribute("width_change", &width.to_string());
-        let _ = e.set_attribute("height_change", &height.to_string());
-    }) as Box<dyn FnMut(js_sys::Array)>);
-    let observer = web_sys::ResizeObserver::new(f.as_ref().unchecked_ref()).unwrap();
-    f.forget();
-    let e = element.clone();
-    observer.observe(&e);
-
-    let e = element.clone();
-    let f = Closure::wrap(Box::new(move || {
-        let _ = e.set_attribute("was_clicked", &true.to_string());
-    }) as Box<dyn FnMut()>);
-    let _ = element.add_event_listener_with_callback("click", f.as_ref().unchecked_ref());
-    f.forget();
-
-    let e = element.clone();
-    let f = Closure::wrap(Box::new(move || {
-        let _ = e.set_attribute("was_focused", &true.to_string());
-    }) as Box<dyn FnMut()>);
-    let _ = element.add_event_listener_with_callback("onfocusin", f.as_ref().unchecked_ref());
-    f.forget();
-
-    let e = element.clone();
-    let f = Closure::wrap(Box::new(move || {
-        let _ = e.set_attribute("was_unfocused", &true.to_string());
-    }) as Box<dyn FnMut()>);
-    let _ = element.add_event_listener_with_callback("onfocusout", f.as_ref().unchecked_ref());
-    f.forget();
-
-    let e = element.clone();
-    let s_id = silk_id.clone();
-    let f = Closure::wrap(Box::new(move || {
-        let e = e.clone();
-        let _ = e.set_attribute("was_mouse_over", &false.to_string());
-        if let Ok(e) = e.dyn_into::<HtmlDivElement>() {
-            let width = e.offset_width();
-            let height = e.offset_height();
-            //console::log!(format!("{s_id} MOUSE LEAVE: {width}, {height}"))
+    LISTENERS.with(|on| {
+        on.sizes.observe(&element);
+        for (name, listener) in [("click", &on.click), ("onfocusin", &on.focus), ("onfocusout", &on.unfocus), ("mouseenter", &on.enter), ("mouseleave", &on.leave)] {
+            let _ = element.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref());
         }
-    }) as Box<dyn FnMut()>);
-    let _ = element.add_event_listener_with_callback("mouseleave", f.as_ref().unchecked_ref());
-    f.forget();
-
-    let e = element.clone();
-    let s_id = silk_id.clone();
-    let f = Closure::wrap(Box::new(move || {
-        let e = e.clone();
-        let _ = e.set_attribute("was_mouse_over", &true.to_string());
-        if let Ok(e) = e.dyn_into::<HtmlDivElement>() {
-            let width = e.offset_width();
-            let height = e.offset_height();
-            //console::log!(format!("{s_id} MOUSE ENTER: {width}, {height}"))
-        }
-    }) as Box<dyn FnMut()>);
-    let _ = element.add_event_listener_with_callback("mouseenter", f.as_ref().unchecked_ref());
-    f.forget();
+    });
+    if let Some(before) = ELEMENTS.with(|elements| elements.borrow_mut().insert(entity, Drawn { element: element.clone(), style: default(), attributes: default(), text: None })) { forget(&before.element); }
 
     element
 }
@@ -586,7 +519,11 @@ pub fn change_element_tag(entity: Entity, tag_name: &str) -> Result<Element, JsV
         .parent_node()
         .ok_or_else(|| js_sys::Error::new("element has no parent"))?;
 
+    let before = ELEMENTS.with(|elements| elements.borrow_mut().remove(&entity));
+    forget(&element);
     let new_element: Element = create_element_with_callbacks(entity, Some(tag_name.to_string()));
+    // It takes over all that the old one was given.
+    if let Some(before) = before { ELEMENTS.with(|elements| if let Some(drawn) = elements.borrow_mut().get_mut(&entity) { (drawn.style, drawn.attributes, drawn.text) = (before.style, before.attributes, before.text); }); }
 
     // Copy attributes
     let attrs = element.get_attribute_names();
@@ -648,15 +585,70 @@ pub fn apply_alt_text(changed: Query<Entity, Changed<AltText>>, texts: Query<&Al
 }
 
 pub fn get_element(entity: Entity) -> Option<Element> {
-    let id = entity.to_bits().to_string();
-    get_element_from_str(id)
+    ELEMENTS.with(|elements| elements.borrow().get(&entity).map(|drawn| &drawn.element).filter(|element| element.is_connected()).cloned())
 }
 
-pub fn get_element_from_str(id: String) -> Option<Element> {
-    get_document()
-        .query_selector(&format!(r#"[{BEVY_NATIVE_ID_ATTRIBUTE}="{id}"]"#))
-        .unwrap()
+/// An element, and what it was given last. Giving it the same again costs
+/// about as much as drawing it.
+struct Drawn { element: Element, style: BTreeMap<String, String>, attributes: HashMap<String, String>, /** And whether it is trusted markup. */ text: Option<(String, bool)> }
+
+/// What the page tells the app about an element. All elements share these, so
+/// that nothing is left behind when one is taken off the page.
+struct Listeners {
+    click: Closure<dyn FnMut(web_sys::Event)>,
+    focus: Closure<dyn FnMut(web_sys::Event)>,
+    unfocus: Closure<dyn FnMut(web_sys::Event)>,
+    enter: Closure<dyn FnMut(web_sys::Event)>,
+    leave: Closure<dyn FnMut(web_sys::Event)>,
+    key: Closure<dyn FnMut(web_sys::Event)>,
+    input: Closure<dyn FnMut(web_sys::Event)>,
+    sizes: web_sys::ResizeObserver,
+    _sized: Closure<dyn FnMut(js_sys::Array)>,
 }
+
+thread_local! {
+    /// The element of each entity. Looking for one on the page would go
+    /// through the whole page.
+    static ELEMENTS: RefCell<HashMap<Entity, Drawn>> = RefCell::default();
+    /// Entities whose element has something for `event_detection`, in order.
+    static TOUCHED: RefCell<Vec<Entity>> = RefCell::default();
+    static LISTENERS: Listeners = Listeners::new();
+}
+
+/// Leave a note for `event_detection` on an element.
+fn touch(element: &Element, notes: &[(&str, &str)]) {
+    let Some(entity) = entity_of(element) else { return };
+    for (name, value) in notes { let _ = element.set_attribute(name, value); }
+    TOUCHED.with(|touched| { let mut touched = touched.borrow_mut(); if !touched.contains(&entity) { touched.push(entity); } });
+}
+
+impl Listeners {
+    fn new() -> Self {
+        // The element that listens, not the one inside it that was hit.
+        fn on(name: &'static str, value: &'static str) -> Closure<dyn FnMut(web_sys::Event)> {
+            Closure::new(move |event: web_sys::Event| if let Some(element) = event.current_target().and_then(|target| target.dyn_into::<Element>().ok()) { touch(&element, &[(name, value)]); })
+        }
+        let sized = Closure::<dyn FnMut(js_sys::Array)>::new(|entries: js_sys::Array| for entry in entries.iter() {
+            let entry = web_sys::ResizeObserverEntry::from(entry);
+            let size = entry.content_rect();
+            touch(&entry.target(), &[("width_change", &size.width().to_string()), ("height_change", &size.height().to_string())]);
+        });
+        Self {
+            click: on("was_clicked", "true"), focus: on("was_focused", "true"), unfocus: on("was_unfocused", "true"),
+            enter: on("was_mouse_over", "true"), leave: on("was_mouse_over", "false"), input: on("was_input", "true"),
+            // In a text area Enter starts a new line; it doesn't submit.
+            key: Closure::new(|event: web_sys::Event| {
+                let Some(element) = event.current_target().and_then(|target| target.dyn_into::<Element>().ok()) else { return };
+                if event.dyn_ref::<web_sys::KeyboardEvent>().is_some_and(|event| event.key() == "Enter") && !element.is_instance_of::<HtmlTextAreaElement>() { touch(&element, &[("was_submitted", "true")]); }
+            }),
+            sizes: web_sys::ResizeObserver::new(sized.as_ref().unchecked_ref()).unwrap(),
+            _sized: sized,
+        }
+    }
+}
+
+/// Stop watching an element that leaves the page.
+fn forget(element: &Element) { LISTENERS.with(|on| on.sizes.unobserve(element)); }
 
 pub fn get_document() -> web_sys::Document {
     let window = web_sys::window().expect("no global `window` exists");
@@ -668,7 +660,8 @@ pub use crate::element::get_css_string;
 pub fn remove_detection(mut removals: RemovedComponents<Control>) {
     for entity in removals.read() {
         //console::info!("DELETED {}", entity.to_bits().to_string());
-        if let Some(element) = get_element(entity) {
+        if let Some(Drawn { element, .. }) = ELEMENTS.with(|elements| elements.borrow_mut().remove(&entity)) {
+            forget(&element);
             element.remove();
         }
     }
@@ -721,8 +714,12 @@ pub fn event_detection(
         //console::log!("SNAPPING SCROLL Y");
     }
 
-    for (entity, mut control, mut interact_state, on_click, button, input_field) in query.iter_mut()
-    {
+    for entity in TOUCHED.with(|touched| touched.take()) {
+        let Ok((entity, mut control, mut interact_state, on_click, button, input_field)) = query.get_mut(entity) else {
+            // Its components may come in a moment.
+            if get_element(entity).is_some() { TOUCHED.with(|touched| touched.borrow_mut().push(entity)); }
+            continue;
+        };
         let element = get_element(entity);
         if element.is_some() {
             let element = element.unwrap();
