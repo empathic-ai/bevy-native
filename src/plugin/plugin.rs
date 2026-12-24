@@ -70,6 +70,7 @@ impl Plugin for BevyNative {
             // Before the app's Update systems, so they see the new order at once.
             .add_systems(PreUpdate, process_reorders)
             .add_observer(update_heirarchy)
+            .add_observer(on_style_class)
             //.add_systems(PostStartup, route_detection)
             .add_systems(Startup, setup);
     }

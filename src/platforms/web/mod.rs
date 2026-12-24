@@ -324,12 +324,14 @@ pub fn update_heirarchy(
     //mut ev_hierarchy: MessageReader<HierarchyEvent>,
     trigger: On<Add<ChildOf>>,
     query: Query<(&ChildOf)>,
+    classes: Query<&StyleClass>,
     parents_query: Query<(Entity, &Children), Changed<Children>>,
 ) {
     let child = trigger.entity;
     let parent = query.get(trigger.entity).unwrap().parent();
 
     let child_element = add_or_get_element(child, None);
+    if let Ok(class) = classes.get(child) { set_class(&child_element, class); }
 
     let _child_id = child.to_bits().to_string();
     let _parent_id = parent.to_bits().to_string();
@@ -555,6 +557,16 @@ pub fn change_element_tag(entity: Entity, tag_name: &str) -> Result<Element, JsV
     Ok(new_element)
 }
 
+fn set_class(element: &Element, class: &StyleClass) {
+    if element.get_attribute("class").as_deref() != Some(class.names.as_str()) { let _ = element.set_attribute("class", &class.names); }
+}
+
+/// A class that is given to an entity is on its element at once. One that
+/// came later would fade or slide in from the browser's own look.
+pub fn on_style_class(trigger: On<Insert<StyleClass>>, classes: Query<&StyleClass>) {
+    if let (Ok(class), Some(element)) = (classes.get(trigger.entity), get_element(trigger.entity)) { set_class(&element, class); }
+}
+
 /// Mirror each `StyleClass` onto its element's `class` attribute. Elements
 /// are created a frame or more after their entity, so changed classes wait in
 /// `pending` until their element exists.
@@ -566,7 +578,7 @@ pub fn apply_style_classes(changed: Query<Entity, Changed<StyleClass>>, classes:
     pending.retain(|entity| {
         let Ok(class) = classes.get(*entity) else { return false };
         let Some(element) = get_element(*entity) else { return true };
-        if element.get_attribute("class").as_deref() != Some(class.names.as_str()) { let _ = element.set_attribute("class", &class.names); }
+        set_class(&element, class);
         false
     });
 }
@@ -741,16 +753,17 @@ pub fn event_detection(
                     //console::info!(format!("{} focused.", entity.to_bits().to_string()));
 
                     let _ = element.remove_attribute("was_focused");
-                    interact_state.is_focused = false;
+                    interact_state.is_focused = true;
                     commands.entity(entity).insert(BindableChanged {});
                 }
 
-                let _was_unfocused = element.get_attribute("was_unfocused");
-                if was_focused.is_some() {
+                let was_unfocused = element.get_attribute("was_unfocused");
+                if was_unfocused.is_some() {
                     //console::info!(format!("{} unfocused.", entity.to_bits().to_string()));
 
                     let _ = element.remove_attribute("was_unfocused");
-                    interact_state.is_focused = false;
+                    // It may have the focus again by now.
+                    interact_state.is_focused = document.active_element().as_ref() == Some(&element);
                     commands.entity(entity).insert(BindableChanged {});
                 }
                 /*
