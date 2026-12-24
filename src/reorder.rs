@@ -2,12 +2,15 @@
 //! place among its parent's children changes. The DOM side is in
 //! `platforms/web/reorder.rs`.
 
-/// Where the row at `from` lands after moving `delta` down: the number of
-/// other rows whose middle is above its middle. `rows` are (top, height).
+/// Where the row at `from` lands after moving `delta` down: past each row
+/// whose middle its front edge has crossed, so it always lands in the place
+/// nearest to it. `rows` are (top, height).
 pub fn drop_index(rows: &[(f64, f64)], from: usize, delta: f64) -> usize {
     let middle = |index: usize| rows[index].0 + rows[index].1 / 2.0;
-    let dragged = middle(from) + delta;
-    (0..rows.len()).filter(|index| *index != from && middle(*index) < dragged).count()
+    let (top, bottom) = (rows[from].0 + delta, rows[from].0 + rows[from].1 + delta);
+    let down = (from + 1..rows.len()).filter(|index| middle(*index) < bottom).count();
+    let up = (0..from).filter(|index| middle(*index) > top).count();
+    from + down - up
 }
 
 /// How far the row at `index` moves aside while the row at `from` hovers
@@ -36,11 +39,13 @@ mod tests {
     const ROWS: [(f64, f64); 4] = [(0.0, 40.0), (50.0, 40.0), (100.0, 40.0), (150.0, 40.0)];
 
     #[test]
-    fn a_row_lands_where_its_middle_is() {
+    fn a_row_lands_in_the_nearest_place() {
         assert_eq!(drop_index(&ROWS, 1, 0.0), 1);
-        assert_eq!(drop_index(&ROWS, 1, 49.0), 1);
-        assert_eq!(drop_index(&ROWS, 1, 51.0), 2);
-        assert_eq!(drop_index(&ROWS, 1, -51.0), 0);
+        assert_eq!(drop_index(&ROWS, 1, 29.0), 1);
+        assert_eq!(drop_index(&ROWS, 1, 31.0), 2);
+        assert_eq!(drop_index(&ROWS, 1, -29.0), 1);
+        assert_eq!(drop_index(&ROWS, 1, -31.0), 0);
+        assert_eq!(drop_index(&ROWS, 0, 100.0), 2);
         assert_eq!(drop_index(&ROWS, 0, 9000.0), 3);
         assert_eq!(drop_index(&ROWS, 3, -9000.0), 0);
         assert_eq!(drop_index(&ROWS[..1], 0, 30.0), 0);
