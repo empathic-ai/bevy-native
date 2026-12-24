@@ -89,24 +89,27 @@ fn attach(list: &Element, entity: Entity) {
 
     let (element, state) = (list.clone(), drag.clone());
     listen(list, "pointerdown", move |event: PointerEvent| {
-        if event.button() != 0 || state.borrow().is_some() { return; }
+        // A press that never became a drag may have ended somewhere else.
+        if event.button() != 0 || state.borrow().as_ref().is_some_and(|drag| drag.moving) { return; }
         let Some((item, target)) = row_at(&element, &event) else { return };
         // A finger scrolls the page, except on the handle.
         if event.pointer_type() != "mouse" && !matches!(target.closest(&format!("[{HANDLE}]")), Ok(Some(_))) { return; }
         let items = items(&element);
         let Some(from) = items.iter().position(|other| *other == item) else { return };
         let rows = items.iter().map(|item| { let rect = item.get_bounding_client_rect(); (rect.top(), rect.height()) }).collect();
-        let _ = element.set_pointer_capture(event.pointer_id());
         *state.borrow_mut() = Some(Drag { pointer: event.pointer_id(), start: event.client_y() as f64, moving: false, from, to: from, items, rows });
     });
 
-    let state = drag.clone();
+    let (element, state) = (list.clone(), drag.clone());
     listen(list, "pointermove", move |event: PointerEvent| {
         let mut state = state.borrow_mut();
         let Some(drag) = state.as_mut().filter(|drag| drag.pointer == event.pointer_id()) else { return };
         let delta = event.client_y() as f64 - drag.start;
         if !drag.moving {
             if delta.abs() < THRESHOLD { return; }
+            // Until now, a press on a button in the row is the button's.
+            if event.buttons() == 0 { *state = None; return; }
+            let _ = element.set_pointer_capture(event.pointer_id());
             drag.moving = true;
             for (index, item) in drag.items.iter().enumerate() {
                 let dragged = index == drag.from;
