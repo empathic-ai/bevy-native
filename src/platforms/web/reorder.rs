@@ -32,7 +32,20 @@ const EDGE_MS: i32 = 16;
 thread_local! {
     /// Finished moves: list, from, to.
     static MOVES: RefCell<Vec<(Entity, usize, usize)>> = const { RefCell::new(Vec::new()) };
+    /// The list a row of which is held, and until when a dropped row glides.
+    static HELD: RefCell<Option<Element>> = const { RefCell::new(None) };
+    static LANDS: Cell<f64> = const { Cell::new(f64::MIN) };
 }
+
+/// Whether a row is held or still glides into place. Drawing its list again
+/// now would take it out of the person's hand: an app can wait until this is
+/// over, for example with `.run_if(not(is_reordering))`.
+pub fn is_reordering() -> bool {
+    js_sys::Date::now() < LANDS.get() || HELD.with(|held| held.borrow().as_ref().is_some_and(|list| list.is_connected()))
+}
+
+fn hold(list: &Element) { HELD.with(|held| *held.borrow_mut() = Some(list.clone())); }
+fn let_go() { HELD.with(|held| *held.borrow_mut() = None); }
 
 struct Drag {
     pointer: i32,
@@ -64,6 +77,7 @@ fn stop_timer(timer: &mut Option<i32>) {
 /// The row at `drag.from` lifts off.
 fn lift(list: &Element, drag: &mut Drag) {
     let _ = list.set_pointer_capture(drag.pointer);
+    hold(list);
     drag.moving = true;
     for (index, item) in drag.items.iter().enumerate() {
         let dragged = index == drag.from;
@@ -89,10 +103,12 @@ fn follow(list: &Element, drag: &mut Drag) {
     }
 }
 
-/// Scroll the list a little if the pointer is near one of its ends.
+/// Scroll the list a little if the pointer was moved near one of its ends. An
+/// item picked up there waits for the pointer to go further that way.
 fn scroll_at_edge(list: &Element, drag: &mut Drag) {
     let rect = list.get_bounding_client_rect();
-    let step = if drag.now < rect.left() + EDGE { -EDGE_STEP } else if drag.now > rect.right() - EDGE { EDGE_STEP } else { return };
+    let moved = drag.now - drag.start;
+    let step = if drag.now < rect.left() + EDGE && moved < -THRESHOLD { -EDGE_STEP } else if drag.now > rect.right() - EDGE && moved > THRESHOLD { EDGE_STEP } else { return };
     let most = (list.scroll_width() - list.client_width()) as f64;
     let (from, to) = (list.scroll_left() as f64, (list.scroll_left() as f64 + step).clamp(0.0, most.max(0.0)));
     if from != to { list.set_scroll_left(to as _); follow(list, drag); }
@@ -119,6 +135,7 @@ fn move_row(list: &Element, entity: Entity, items: &[HtmlElement], from: usize, 
 }
 
 fn settle(drag: &mut Drag) {
+    let_go();
     stop_timer(&mut drag.resting);
     stop_timer(&mut drag.scrolling);
     for item in &drag.items {
@@ -137,8 +154,10 @@ fn starts(items: &[HtmlElement], across: bool) -> Vec<f64> { items.iter().map(|i
 fn glide(items: &[HtmlElement], before: &[f64], across: bool) {
     let still = web_sys::window().and_then(|window| window.match_media("(prefers-reduced-motion: reduce)").ok().flatten()).is_some_and(|query| query.matches());
     if still { return; }
+    let mut glides = false;
     for ((item, before), now) in items.iter().zip(before).zip(starts(items, across)) {
         if (before - now).abs() < 1.0 { continue; }
+        glides = true;
         let frame = |offset: f64| {
             let frame = js_sys::Object::new();
             let _ = js_sys::Reflect::set(&frame, &"transform".into(), &format!("translate{}({offset}px)", if across { "X" } else { "Y" }).into());
@@ -150,6 +169,8 @@ fn glide(items: &[HtmlElement], before: &[f64], across: bool) {
         let Some(animate) = js_sys::Reflect::get(item, &"animate".into()).ok().and_then(|animate| animate.dyn_into::<js_sys::Function>().ok()) else { return };
         let _ = animate.call2(item, &js_sys::Array::of2(&frame(before - now), &frame(0.0)), &options);
     }
+    // It starts with the next frame.
+    if glides { LANDS.set(js_sys::Date::now() + SETTLE_MS + 40.0); }
 }
 
 fn listen<E: wasm_bindgen::convert::FromWasmAbi + 'static>(element: &Element, name: &str, handler: impl FnMut(E) + 'static) {
@@ -212,6 +233,7 @@ fn attach(list: &Element, entity: Entity) {
         let resting = if rests { web_sys::window().and_then(|window| window.set_interval_with_callback_and_timeout_and_arguments_0(rested.as_ref().unchecked_ref(), HOLD_MS).ok()) } else { None };
         let start = along(&event, across);
         if let Some(mut old) = state.borrow_mut().take() { settle(&mut old); }
+        if rests { hold(&element); }
         *state.borrow_mut() = Some(Drag { pointer: event.pointer_id(), across, start, now: start, scrolled: element.scroll_left() as f64, moving: false, resting, scrolling: None, from, to: from, items, rows });
     });
 
@@ -223,7 +245,7 @@ fn attach(list: &Element, entity: Entity) {
         if !drag.moving {
             let moved = (drag.now - drag.start).abs();
             if drag.resting.is_some() {
-                if moved > HOLD_SLOP { stop_timer(&mut drag.resting); *state = None; }
+                if moved > HOLD_SLOP { stop_timer(&mut drag.resting); let_go(); *state = None; }
                 return;
             }
             if moved < THRESHOLD { return; }
