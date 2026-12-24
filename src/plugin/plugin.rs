@@ -76,6 +76,10 @@ impl Plugin for BevyNative {
     }
 }
 
+/// Classes are the web page's. Flux has the other systems' stand-ins.
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_style_classes() {}
+
 pub fn render_ui()
 -> impl IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, ()> {
     (
