@@ -108,9 +108,80 @@ fn escape(text: &str, attribute: bool, out: &mut String) {
     }
 }
 
+/// Escaped markup for a label in which plain web addresses open in a new tab,
+/// for use with [`TrustedMarkup`]. `None` when the text has no address, so
+/// that the label can stay plain.
+pub fn link_addresses(text: &str) -> Option<String> {
+    let (mut out, mut rest, mut before, mut any) = (String::new(), text, None::<char>, false);
+    while let Some(at) = rest.find("http") {
+        let (words, from) = rest.split_at(at);
+        escape(words, false, &mut out);
+        before = words.chars().last().or(before);
+        let address = if before.is_some_and(char::is_alphanumeric) { None } else { address(from) };
+        let Some(address) = address else {
+            out.push_str("http");
+            (before, rest) = (Some('p'), &from[4..]);
+            continue;
+        };
+        any = true;
+        out.push_str("<a href=\"");
+        escape(address, true, &mut out);
+        out.push_str("\" target=\"_blank\" rel=\"noopener noreferrer\">");
+        // The site stays readable however long the address is.
+        let shown = address.split_once("://").map_or(address, |(_, shown)| shown);
+        let shown = shown.strip_prefix("www.").unwrap_or(shown).trim_end_matches('/');
+        let site = shown.find(['/', '?', '#']).map_or(shown.len(), |end| shown[..end].chars().count());
+        let most = site.max(40);
+        escape(&shown.chars().take(most).collect::<String>(), false, &mut out);
+        if shown.chars().count() > most { out.push('\u{2026}'); }
+        out.push_str("</a>");
+        (before, rest) = (address.chars().last(), &from[address.len()..]);
+    }
+    escape(rest, false, &mut out);
+    any.then_some(out)
+}
+
+/// The web address that `text` begins with, without what ends the sentence.
+fn address(text: &str) -> Option<&str> {
+    let start = ["https://", "http://"].into_iter().find(|start| text.starts_with(start))?.len();
+    // Invisible characters could make an address look like another one.
+    let ends = |c: char| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '`' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    let mut address = &text[..text.find(ends).unwrap_or(text.len())];
+    while let Some(last) = address.chars().last() {
+        let extra = match last {
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_' | ']' | '}' | '\u{2019}' | '\u{201d}' | '\u{2026}' => true,
+            // `(see https://example.com/a)`, but `/wiki/Crow_(bird)`.
+            ')' => address.matches(')').count() > address.matches('(').count(),
+            _ => false,
+        };
+        if !extra { break; }
+        address = &address[..address.len() - last.len_utf8()];
+    }
+    let site = address.get(start..)?.split(['/', '?', '#']).next()?;
+    // `https://bank.com@example.com` opens example.com.
+    (!site.contains(['@', '\\']) && site.contains('.') && !site.starts_with('.')).then_some(address)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn addresses_open_and_everything_else_is_escaped() {
+        let a = |href: &str, shown: &str| format!("<a href=\"{href}\" target=\"_blank\" rel=\"noopener noreferrer\">{shown}</a>");
+        let linked = |text: &str| link_addresses(text).unwrap();
+        assert_eq!(link_addresses("no address, <b>, http and https:// here"), None);
+        assert_eq!(linked("Look: https://www.example.com/a?b=1&c=2. <b>"), format!("Look: {}. &lt;b&gt;", a("https://www.example.com/a?b=1&amp;c=2", "example.com/a?b=1&amp;c=2")));
+        assert_eq!(linked("(http://example.com/a) https://en.example.org/wiki/Crow_(bird)"),
+            format!("({}) {}", a("http://example.com/a", "example.com/a"), a("https://en.example.org/wiki/Crow_(bird)", "en.example.org/wiki/Crow_(bird)")));
+        assert_eq!(linked("[Tickets](https://example.com/)"), format!("[Tickets]({})", a("https://example.com/", "example.com")));
+        // Nothing gets out of the attribute.
+        let sly = linked("https://example.com/\"onclick=alert(1)");
+        assert!(sly.starts_with(&a("https://example.com/", "example.com")) && sly.ends_with("</a>\"onclick=alert(1)"), "{sly}");
+        for not in ["https://bank.com@example.com/", "javascript:alert(1)", "xhttps://example.com", "https://localhost", "https://\u{202e}moc.example"] { assert_eq!(link_addresses(not), None, "{not}"); }
+        let long = linked(&format!("https://example.com/{}", "\u{e9}".repeat(80)));
+        assert!(long.contains(&format!(">example.com/{}\u{2026}</a>", "\u{e9}".repeat(28))), "{long}");
+    }
 
     fn label(world: &mut World, parent: Entity, text: &str) -> Entity {
         world.spawn((Control::default(), TextLabel { text: text.into(), ..default() }, ChildOf(parent))).id()
