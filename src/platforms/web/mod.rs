@@ -360,6 +360,21 @@ pub fn update_heirarchy(
      */
 }
 
+/// Put the rows of a list on the page in the order they have in the ECS. New
+/// elements come last (see [`update_heirarchy`]), and rows may trade places.
+/// Only what is out of place moves: a moved element loses the keyboard.
+pub fn order_lists(lists: Query<(Entity, &Children), (With<ReactiveListView>, Changed<Children>)>) {
+    for (list, children) in &lists {
+        let Some(list) = get_element(list) else { continue };
+        let mut place = list.first_element_child();
+        for child in children.iter().filter_map(get_element) {
+            if child.parent_element().as_ref() != Some(&list) { continue; }
+            if place.as_ref() == Some(&child) { place = child.next_element_sibling(); continue; }
+            let _ = list.insert_before(&child, place.as_ref().map(|place| place.as_ref()));
+        }
+    }
+}
+
 pub fn is_extension() -> bool {
     get_url().starts_with("chrome-extension://")
 }
