@@ -14,7 +14,7 @@ use flux::prelude::Button;
 //use bevy::hierarchy::HierarchyEvent;
 use bevy::prelude::*;
 
-use bevy::ecs::{event::Event, message::MessageWriter};
+use bevy::ecs::{change_detection::ContiguousRef, event::Event, message::MessageWriter};
 
 use wasm_bindgen::{JsCast, prelude::*};
 
@@ -117,34 +117,71 @@ pub fn BLabel_change_detection(
 ) {
 }
 
+/// Note the rows of a table in which this component changed since the system
+/// last ran. Most tables didn't change at all, which their summary tells.
+fn note_changed<T: Component>(rows: &mut Vec<usize>, column: Option<ContiguousRef<T>>) {
+    let Some((_, ticks)) = column.map(ContiguousRef::split) else { return };
+    if ticks.summary_tick_is_changed() == Some(false) { return; }
+    rows.extend(ticks.is_changed_iter().enumerate().filter_map(|(row, changed)| changed.then_some(row)));
+}
+
+/// Those of a table's entities, each once.
+fn take_changed(rows: &mut Vec<usize>, entities: &[Entity], changed: &mut Vec<Entity>) {
+    if rows.is_empty() { return; }
+    rows.sort_unstable();
+    rows.dedup();
+    changed.extend(rows.drain(..).map(|row| entities[row]));
+}
+
+/// Entities whose component changed since the system last ran.
+fn changed_in<T: Component>(query: &Query<(Entity, Ref<T>)>, rows: &mut Vec<usize>, changed: &mut Vec<Entity>) {
+    for (entities, column) in query.contiguous_iter().expect("these are kept in tables") {
+        note_changed(rows, Some(column));
+        take_changed(rows, entities, changed);
+    }
+}
+
+thread_local! { static RARELY: RefCell<Vec<Entity>> = const { RefCell::new(Vec::new()) }; }
+
+/// Controls that moved, got another parent or another name, for the
+/// [`base_change_detection`] after it. Bevy's own components have no summary,
+/// so every row is looked at: once a frame is enough.
+pub fn rare_change_detection(
+    query: Query<(Entity, Option<Ref<Transform>>, Option<Ref<ChildOf>>, Option<Ref<Name>>), With<Control>>, mut rows: Local<Vec<usize>>,
+) {
+    RARELY.with_borrow_mut(|changed| for (entities, transform, parent, name) in query.contiguous_iter().expect("these are kept in tables") {
+        note_changed(&mut rows, transform);
+        note_changed(&mut rows, parent);
+        note_changed(&mut rows, name);
+        take_changed(&mut rows, entities, changed);
+    });
+}
+
 pub fn list_change_detection(
     _commands: Commands,
     query: Query<(
         Entity,
         Ref<Control>,
         &Container,
-        Option<Ref<ChildOf>>,
         Option<Ref<VList>>,
         Option<Ref<HList>>,
         Option<Ref<GridList>>,
     )>,
+    mut rows: Local<Vec<usize>>,
+    mut changed: Local<Vec<Entity>>,
 ) {
-    for (entity, control, _contianer, parent, vlist, hlist, grid_list) in &query {
-        let mut style_dictionary = HashMap::<String, String>::new();
-
-        if control.is_changed()
-            || parent.is_some_and(|x| x.is_changed())
-            || vlist.as_ref().is_some_and(|x| x.is_changed())
-            || hlist.as_ref().is_some_and(|x| x.is_changed())
-            || grid_list.as_ref().is_some_and(|x| x.is_changed())
-        {
-            style_dictionary = crate::element::list_style(vlist.as_deref(), hlist.as_deref(), grid_list.is_some());
-
-            // Display/visibility belongs to base_change_detection.
-
-            let element = add_or_get_element(entity, None);
-            insert_style(&element, style_dictionary);
-        }
+    for (entities, control, _, vlist, hlist, grid_list) in query.contiguous_iter().expect("these are kept in tables") {
+        note_changed(&mut rows, Some(control));
+        note_changed(&mut rows, vlist);
+        note_changed(&mut rows, hlist);
+        note_changed(&mut rows, grid_list);
+        take_changed(&mut rows, entities, &mut changed);
+    }
+    for entity in changed.drain(..) {
+        let Ok((_, _, _, vlist, hlist, grid_list)) = query.get(entity) else { continue };
+        // Display/visibility belongs to base_change_detection.
+        let element = add_or_get_element(entity, None);
+        insert_style(&element, crate::element::list_style(vlist.as_deref(), hlist.as_deref(), grid_list.is_some()));
     }
 }
 
@@ -171,42 +208,22 @@ pub fn base_change_detection(
     cutout_overlay_query: Query<Entity, With<CutoutOverlay>>,
     trusted_markup_query: Query<(), With<TrustedMarkup>>,
     reorder_query: Query<(), Or<(With<ReorderItem>, With<ReorderHandle>)>>,
+    mut rows: Local<Vec<usize>>,
+    mut changed: Local<Vec<Entity>>,
 ) {
-    for (
-        entity,
-        control,
-        transform,
-        parent,
-        hscroll,
-        vscroll,
-        background_color,
-        image_rect,
-        BLabel,
-        input_field,
-        shadow,
-        button,
-        name,
-        own_vlist,
-        own_hlist,
-    ) in &query
-    {
-        /*
-        if control.is_changed() {
-            let id = entity.to_bits().to_string();
-            info!("Control with ID {id} was changed! Re-rendering.");
-        }
-        */
-
-        if control.is_changed()
-            || transform.as_ref().is_some_and(|x| x.is_changed())
-            || parent.as_ref().is_some_and(|x| x.is_changed())
-            || image_rect.as_ref().is_some_and(|x| x.is_changed())
-            || BLabel.as_ref().is_some_and(|x| x.is_changed())
-            || input_field.as_ref().is_some_and(|x| x.is_changed())
-            || background_color.as_ref().is_some_and(|x| x.is_changed())
-            || name.as_ref().is_some_and(|x| x.is_changed())
-            || own_vlist.as_ref().is_some_and(|x| x.is_changed())
-            || own_hlist.as_ref().is_some_and(|x| x.is_changed())
+    changed.extend(RARELY.take());
+    for (entities, control, _, _, _, _, background_color, image_rect, label, input_field, _, _, _, vlist, hlist) in query.contiguous_iter().expect("these are kept in tables") {
+        note_changed(&mut rows, Some(control));
+        note_changed(&mut rows, background_color);
+        note_changed(&mut rows, image_rect);
+        note_changed(&mut rows, label);
+        note_changed(&mut rows, input_field);
+        note_changed(&mut rows, vlist);
+        note_changed(&mut rows, hlist);
+        take_changed(&mut rows, entities, &mut changed);
+    }
+    for entity in changed.drain(..) {
+        let Ok((_, control, transform, parent, hscroll, vscroll, background_color, image_rect, BLabel, input_field, shadow, button, name, own_vlist, own_hlist)) = query.get(entity) else { continue };
         {
             // Used for debugging
             /*
@@ -585,25 +602,25 @@ pub fn on_style_class(trigger: On<Insert<StyleClass>>, classes: Query<&StyleClas
 /// Mirror each `StyleClass` onto its element's `class` attribute. Elements
 /// are created a frame or more after their entity, so changed classes wait in
 /// `pending` until their element exists.
-pub fn apply_style_classes(changed: Query<Entity, Changed<StyleClass>>, classes: Query<&StyleClass>, mut pending: Local<Vec<Entity>>) {
-    pending.extend(changed.iter());
+pub fn apply_style_classes(classes: Query<(Entity, Ref<StyleClass>)>, mut rows: Local<Vec<usize>>, mut pending: Local<Vec<Entity>>) {
+    changed_in(&classes, &mut rows, &mut pending);
     if pending.is_empty() { return; }
     pending.sort();
     pending.dedup();
     pending.retain(|entity| {
-        let Ok(class) = classes.get(*entity) else { return false };
+        let Ok((_, class)) = classes.get(*entity) else { return false };
         let Some(element) = get_element(*entity) else { return true };
-        set_class(&element, class);
+        set_class(&element, &class);
         false
     });
 }
 
 /// Put each `AltText` on its element: a button keeps its role, anything else
 /// is announced as a picture.
-pub fn apply_alt_text(changed: Query<Entity, Changed<AltText>>, texts: Query<&AltText>, mut pending: Local<Vec<Entity>>) {
-    pending.extend(changed.iter());
+pub fn apply_alt_text(texts: Query<(Entity, Ref<AltText>)>, mut rows: Local<Vec<usize>>, mut pending: Local<Vec<Entity>>) {
+    changed_in(&texts, &mut rows, &mut pending);
     pending.retain(|entity| {
-        let Ok(text) = texts.get(*entity) else { return false };
+        let Ok((_, text)) = texts.get(*entity) else { return false };
         let Some(element) = get_element(*entity) else { return true };
         let _ = element.set_attribute("aria-label", &text.0);
         if element.tag_name() != "BUTTON" { let _ = element.set_attribute("role", "img"); }

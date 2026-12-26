@@ -48,6 +48,7 @@ impl Plugin for BevyNative {
             .add_systems(
                 PostUpdate,
                 (
+                    rare_change_detection,
                     base_change_detection,
                     list_change_detection,
                     //update_heirarchy,
