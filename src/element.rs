@@ -94,6 +94,8 @@ pub fn base_element(
             style_dictionary.insert("font-family".to_string(), "inherit".to_string());
         } else {
             tag_name = "input".to_string();
+            // What Enter is called on a phone's keyboard.
+            attribute_dictionary.insert("enterkeyhint".to_string(), "send".to_string());
         }
         style_dictionary.insert("background".to_string(), "none".to_string());
         style_dictionary.insert(

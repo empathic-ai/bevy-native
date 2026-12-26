@@ -651,7 +651,8 @@ impl Listeners {
             // In a text area Enter starts a new line; it doesn't submit.
             key: Closure::new(|event: web_sys::Event| {
                 let Some(element) = event.current_target().and_then(|target| target.dyn_into::<Element>().ok()) else { return };
-                if event.dyn_ref::<web_sys::KeyboardEvent>().is_some_and(|event| event.key() == "Enter") && !element.is_instance_of::<HtmlTextAreaElement>() { touch(&element, &[("was_submitted", "true")]); }
+                // Enter that only confirms what an input method suggests isn't meant for the field, nor is a key held down.
+                if event.dyn_ref::<web_sys::KeyboardEvent>().is_some_and(|event| event.key() == "Enter" && !event.is_composing() && !event.repeat()) && !element.is_instance_of::<HtmlTextAreaElement>() { touch(&element, &[("was_submitted", "true")]); }
             }),
             sizes: web_sys::ResizeObserver::new(sized.as_ref().unchecked_ref()).unwrap(),
             _sized: sized,
